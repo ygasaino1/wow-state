@@ -76,6 +76,14 @@ local function scanTipLines(link)
   return {}
 end
 
+UIParent = {}
+WorldFrame = {}
+function GameTooltip_SetDefaultAnchor(tip, owner)
+  if tip.owner == WorldFrame and tip.anchor == "ANCHOR_NONE" and owner == UIParent then
+    tip.defaultAnchored = true
+  end
+end
+
 function CreateFrame(kind, name)
   local f = { kind = kind, name = name, events = {}, scripts = {} }
   function f:SetScript(script, fn) self.scripts[script] = fn end
@@ -100,11 +108,21 @@ function CreateFrame(kind, name)
       end
     end
     function f:GetName() return name end
-    function f:SetOwner() end
+    function f:SetOwner(owner, anchor)
+      self.owner, self.anchor = owner, anchor
+    end
     function f:ClearLines() apply({}) end
     function f:Hide() end
     function f:NumLines() return #lines end
-    function f:SetHyperlink(link) apply(scanTipLines(link)) end
+    function f:SetHyperlink(link)
+      -- Everglow-style gate: hidden tooltips only populate when owned by
+      -- WorldFrame and passed through GameTooltip_SetDefaultAnchor first.
+      if self.owner ~= WorldFrame or self.anchor ~= "ANCHOR_NONE" or not self.defaultAnchored then
+        apply({})
+        return
+      end
+      apply(scanTipLines(link))
+    end
   end
   STUB.frames[#STUB.frames + 1] = f
   return f

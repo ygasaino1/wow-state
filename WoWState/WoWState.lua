@@ -261,31 +261,47 @@ local function cleanTooltipText(text)
   return text
 end
 
+-- Hidden scanner tooltip. On Everglow 3.3.5 a custom GameTooltip only fills its
+-- lines when owned by WorldFrame and passed through GameTooltip_SetDefaultAnchor
+-- (same technique AckisRecipeList uses); SetOwner(UIParent, "ANCHOR_NONE") alone
+-- leaves NumLines() at 0.
 local function getScanTip()
   if scanTip then return scanTip end
   if scanTipTried then return nil end
   scanTipTried = true
   if type(CreateFrame) ~= "function" then return nil end
-  for _, name in ipairs({ "WoWStateScanTip", "WoWStateScanTip2" }) do
-    local ok, frame = pcall(CreateFrame, "GameTooltip", name, nil, "GameTooltipTemplate")
-    if ok and type(frame) == "table" then
-      scanTip = frame
-      local frameName = type(frame.GetName) == "function" and safe(frame.GetName, frame) or nil
-      scanTipName = (type(frameName) == "string" and frameName ~= "") and frameName or name
-      if type(frame.SetOwner) == "function" then
-        pcall(frame.SetOwner, frame, UIParent, "ANCHOR_NONE")
-      end
-      return scanTip
-    end
+  local ok, frame = pcall(CreateFrame, "GameTooltip", "WoWStateScanTip", nil, "GameTooltipTemplate")
+  if not ok or frame == nil then
+    ok, frame = pcall(CreateFrame, "GameTooltip", "WoWStateScanTip2", UIParent, "GameTooltipTemplate")
   end
-  return nil
+  if not ok or frame == nil then return nil end
+  scanTip = frame
+  local frameName = nil
+  if type(frame.GetName) == "function" then frameName = safe(frame.GetName, frame) end
+  scanTipName = (type(frameName) == "string" and frameName ~= "") and frameName or "WoWStateScanTip"
+  return scanTip
+end
+
+local function prepareScanTip(frame)
+  if type(frame.SetOwner) == "function" then
+    pcall(frame.SetOwner, frame, WorldFrame or UIParent, "ANCHOR_NONE")
+  end
+  -- Global FrameXML helper (3.3.5+). Required on Everglow before SetHyperlink.
+  if type(GameTooltip_SetDefaultAnchor) == "function" then
+    pcall(GameTooltip_SetDefaultAnchor, frame, UIParent)
+  end
 end
 
 local function readScanTip()
   local lines = {}
   local frame = scanTip
   if not frame or not scanTipName then return lines end
-  local n = numOr(safe(frame.NumLines, frame)) or 0
+  local n = 0
+  if type(frame.NumLines) == "function" then
+    n = numOr(safe(frame.NumLines, frame)) or 0
+  elseif type(frame.GetNumLines) == "function" then
+    n = numOr(safe(frame.GetNumLines, frame)) or 0
+  end
   for i = 1, n do
     local left = _G[scanTipName .. "TextLeft" .. i]
     local right = _G[scanTipName .. "TextRight" .. i]
@@ -313,6 +329,7 @@ local function scanTooltipLink(link)
     return nil
   end
   local ok, lines = pcall(function()
+    prepareScanTip(frame)
     if type(frame.ClearLines) == "function" then pcall(frame.ClearLines, frame) end
     pcall(frame.SetHyperlink, frame, link)
     return readScanTip()
@@ -2309,6 +2326,7 @@ local function CollectImpl(reason, opts)
   local diag = {}
   local okSections, badSections = 0, {}
   for k in pairs(tooltipCache) do tooltipCache[k] = nil end
+  if not scanTip then scanTipTried = false end
   for _, e in ipairs(SECTIONS) do
     local d = {}
     CUR = d
