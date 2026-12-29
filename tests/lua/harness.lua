@@ -1033,6 +1033,41 @@ check(classicSnap.diag.skills.C_SkillInfo == "MISSING", "classic-API client: mis
 check(classicSnap.diag.quests.completed == "MISSING", "classic-API client: missing completed-quest API recorded")
 check(classicSnap.endgame == nil or (classicSnap.endgame.mythicPlus == nil and classicSnap.endgame.greatVault == nil), "classic-API client: no empty Mythic+/Great Vault noise")
 
+-- WoW 3.3.5 (Lua 5.1) spellbook: GetSpellName + GetSpellLink, 6-value GetSpellTabInfo, top-rank slots
+BOOKTYPE_SPELL = "spell"
+GetNumSpellTabs = function() return 1 end
+GetSpellTabInfo = function(tab)
+  if tab == 1 then return "Holy", "icon", 0, 3, 10, 2 end
+  return nil
+end
+GetKnownSlotFromHighestRankSlot = function(slot)
+  if slot == 11 then return 2 end
+  if slot == 12 then return 3 end
+  return 0
+end
+local LEGACY_SPELLS = {
+  [1] = { "Lower Rank Heal", "Rank 1", "|cff71d5ff|Hspell:1001|h[Lower Rank Heal]|h|r" },
+  [2] = { "Holy Light", "Rank 13", "|cff71d5ff|Hspell:48782|h[Holy Light]|h|r" },
+  [3] = { "Consecration", "Rank 8", "|cff71d5ff|Hspell:48819|h[Consecration]|h|r" },
+}
+GetSpellName = function(slot, bookType)
+  local s = bookType == "spell" and LEGACY_SPELLS[slot]
+  if s then return s[1], s[2] end
+  return nil, nil
+end
+GetSpellLink = function(slot, bookType)
+  local s = bookType == "spell" and LEGACY_SPELLS[slot]
+  return s and s[3] or nil
+end
+STUB.now = STUB.now + 10
+STUB.Fire("PLAYER_ENTERING_WORLD")
+local legacySnap = DB.characters[key]
+check(legacySnap.diag.spellbook.legacySpells == "2", "3.3.5 spellbook: legacy collector ran")
+check(#legacySnap.spellbook == 2, "3.3.5 spellbook: highest-rank slots only")
+check(legacySnap.spellbook[1].name == "Holy Light" and legacySnap.spellbook[1].subName == "Rank 13" and legacySnap.spellbook[1].id == 48782, "3.3.5 spellbook: name/rank/id via GetSpellName+GetSpellLink")
+check(legacySnap.spellbook[2].name == "Consecration" and legacySnap.spellbook[2].id == 48819, "3.3.5 spellbook: second spell captured")
+check(legacySnap.knownSpellIDs[48782] == "Holy Light" and legacySnap.knownSpellIDs[48819] == "Consecration", "3.3.5 spellbook: knownSpellIDs populated")
+
 -- Session 2+: WoW replaces global WoWStateDB with loaded SavedVariables AFTER file scope executes
 local persisted = {
   version = 1,

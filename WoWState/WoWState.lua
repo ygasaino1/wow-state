@@ -879,28 +879,69 @@ local function collectSpellbook(t)
     spells[#spells + 1] = sp
   end
   if type(GetNumSpellTabs) == "function" then
+    local bookType = (type(BOOKTYPE_SPELL) == "string" and BOOKTYPE_SPELL) or "spell"
+    local hasBookItemName = type(GetSpellBookItemName) == "function"
     local tabs = pnum("GetNumSpellTabs", GetNumSpellTabs) or 0
+    local legacyCount = 0
     for tab = 1, tabs do
-      local tabName, _, offset, numSpells = safe(GetSpellTabInfo, tab)
+      -- Everglow 3.3.5 returns 6 values: name, texture, offset, numSpells, topOffset, topCount.
+      local tabName, _, offset, numSpells, topOffset, topCount = safe(GetSpellTabInfo, tab)
       tabName = readable(tabName)
       offset, numSpells = numOr(offset), numOr(numSpells)
+      topOffset, topCount = numOr(topOffset), numOr(topCount)
+      -- On 3.3.5, prefer the client's highest-rank listing when available.
+      local useTopRanks = false
+      if not hasBookItemName and topOffset ~= nil and topCount ~= nil then
+        offset, numSpells = topOffset, topCount
+        useTopRanks = true
+      end
       if offset and numSpells then
         for i = offset + 1, offset + numSpells do
-          local name, sub = safe(GetSpellBookItemName, i, "spell")
-          name, sub = readable(name), readable(sub)
-          if name then
-            local stype, sid = safe(GetSpellBookItemInfo, i, "spell")
-            add({
-              name = name,
-              subName = sub,
-              tab = tabName,
-              type = readable(stype),
-              id = numOr(sid),
-            })
+          if hasBookItemName then
+            local name, sub = safe(GetSpellBookItemName, i, bookType)
+            name, sub = readable(name), readable(sub)
+            if name then
+              local stype, sid = safe(GetSpellBookItemInfo, i, bookType)
+              add({
+                name = name,
+                subName = sub,
+                tab = tabName,
+                type = readable(stype),
+                id = numOr(sid),
+              })
+            end
+          else
+            -- WoW 3.3.5 (Lua 5.1 API): GetSpellName gives name/rank; GetSpellLink carries the spell ID.
+            local slot = i
+            if useTopRanks and type(GetKnownSlotFromHighestRankSlot) == "function" then
+              slot = numOr(safe(GetKnownSlotFromHighestRankSlot, i)) or 0
+            end
+            if slot > 0 then
+              local name, sub = safe(GetSpellName, slot, bookType)
+              name, sub = readable(name), readable(sub)
+              if type(name) == "string" and name ~= "" then
+                local id
+                if type(GetSpellLink) == "function" then
+                  local link = safe(GetSpellLink, slot, bookType)
+                  if type(link) == "string" then
+                    local m = string.match(link, "spell:(%d+)")
+                    id = m and numOr(tonumber(m)) or nil
+                  end
+                end
+                legacyCount = legacyCount + 1
+                add({
+                  name = name,
+                  subName = sub,
+                  tab = tabName,
+                  id = id,
+                })
+              end
+            end
           end
         end
       end
     end
+    if legacyCount > 0 then note("legacySpells", legacyCount) end
   end
   local book = C_SpellBook
   if type(book) == "table" then
@@ -2145,7 +2186,8 @@ local function CollectImpl(reason, opts)
     local d = {}
     CUR = d
     local t0 = msNow()
-    local ok, err = xpcall(e[2], function(m) return tostring(m) end, t)
+    -- Wrap in a closure: Lua 5.1 (WoW 3.3.5) xpcall does not forward extra arguments.
+    local ok, err = xpcall(function() return e[2](t) end, function(m) return tostring(m) end)
     CUR = nil
     d._ok = ok
     d._ms = math.floor((msNow() - t0) + 0.5)
