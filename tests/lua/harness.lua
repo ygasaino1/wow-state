@@ -57,6 +57,25 @@ end
 -- ---------------------------------------------------------------------------
 -- Frames, events, timers
 -- ---------------------------------------------------------------------------
+local SPELL_TIPS = {
+  [116] = { "|cff71d5ffFrostbolt|r", "Rank 1" },
+  [48782] = { "|cff71d5ffHoly Light|r", "Rank 13", "29% of base mana" },
+  [48819] = { "|cff71d5ffConsecration|r", "Rank 8", "8% of base mana", "Instant cast", "8 sec cooldown" },
+}
+
+local function scanTipLines(link)
+  local sid = type(link) == "string" and link:match("spell:(%d+)")
+  if sid then
+    return SPELL_TIPS[tonumber(sid)] or { "Spell " .. sid, "Instant cast" }
+  end
+  local iid = type(link) == "string" and link:match("item:(%d+)")
+  if iid then
+    local nm = link:match("%[(.-)%]") or ("Item " .. iid)
+    return { "|cff1eff00" .. nm .. "|r", "Item Level 18", "Chest", "+5 Stamina" }
+  end
+  return {}
+end
+
 function CreateFrame(kind, name)
   local f = { kind = kind, name = name, events = {}, scripts = {} }
   function f:SetScript(script, fn) self.scripts[script] = fn end
@@ -67,6 +86,26 @@ function CreateFrame(kind, name)
     self.events[ev] = true
   end
   function f:UnregisterEvent(ev) self.events[ev] = nil end
+  if kind == "GameTooltip" and name then
+    local lines = {}
+    for i = 1, 12 do
+      _G[name .. "TextLeft" .. i] = { text = nil, GetText = function(self) return self.text end }
+      _G[name .. "TextRight" .. i] = { text = nil, GetText = function(self) return self.text end }
+    end
+    local function apply(newLines)
+      lines = newLines or {}
+      for i = 1, 12 do
+        _G[name .. "TextLeft" .. i].text = lines[i]
+        _G[name .. "TextRight" .. i].text = nil
+      end
+    end
+    function f:GetName() return name end
+    function f:SetOwner() end
+    function f:ClearLines() apply({}) end
+    function f:Hide() end
+    function f:NumLines() return #lines end
+    function f:SetHyperlink(link) apply(scanTipLines(link)) end
+  end
   STUB.frames[#STUB.frames + 1] = f
   return f
 end
@@ -707,6 +746,13 @@ check(snap.stats.movementSpeed and snap.stats.movementSpeed.run == 7.0, "movemen
 check(snap.diag.stats._ok == true, "stats section did not throw")
 check(snap.equipment[1].itemLevel ~= nil and snap.equipment[1].slotName == "Shirt" and snap.equipment[1].name == "Apprentice Shirt" and snap.equipment[1].quality == "Common", "per-slot equipment itemLevel, slotName, name, and quality captured")
 check(snap.inventory[1].name ~= nil, "inventory item name captured")
+check(snap.equipment[1].tooltip == "Apprentice Shirt\nItem Level 18\nChest\n+5 Stamina", "equipment tooltip captured and color codes stripped")
+check(snap.inventory[1].tooltip ~= nil and snap.inventory[1].tooltip:find("Bolt of Linen Cloth", 1, true) ~= nil, "inventory tooltip captured")
+check(snap.equippedBags[1].tooltip ~= nil, "equipped bag tooltip captured")
+check(snap.spellbook[4].id == 116 and snap.spellbook[4].tooltip == "Frostbolt\nRank 1", "spellbook tooltip captured")
+check(snap.diag.equipment.tooltips == "11", "equipment tooltip count noted in diagnostics")
+check(snap.diag.bags.tooltips ~= nil, "bag tooltip count noted in diagnostics")
+check(snap.diag.spellbook.tooltips == "5", "spellbook tooltip count noted in diagnostics")
 check(snap.actionBars[1].name == "Frost Bite #133", "action bar spell name resolved")
 check(snap.reputations[1].standingName == "Friendly", "reputation standingName captured")
 check(snap.questsCompletedCount == 4, "completed quests captured (" .. tostring(snap.questsCompletedCount) .. ")")
@@ -1066,6 +1112,10 @@ check(legacySnap.diag.spellbook.legacySpells == "2", "3.3.5 spellbook: legacy co
 check(#legacySnap.spellbook == 2, "3.3.5 spellbook: highest-rank slots only")
 check(legacySnap.spellbook[1].name == "Holy Light" and legacySnap.spellbook[1].subName == "Rank 13" and legacySnap.spellbook[1].id == 48782, "3.3.5 spellbook: name/rank/id via GetSpellName+GetSpellLink")
 check(legacySnap.spellbook[2].name == "Consecration" and legacySnap.spellbook[2].id == 48819, "3.3.5 spellbook: second spell captured")
+check(legacySnap.spellbook[1].tooltip == "Holy Light\nRank 13\n29% of base mana", "3.3.5 spellbook: tooltip captured via spell link")
+check(legacySnap.spellbook[2].tooltip == "Consecration\nRank 8\n8% of base mana\nInstant cast\n8 sec cooldown", "3.3.5 spellbook: multi-line tooltip captured")
+check(legacySnap.spellbook[1].link == nil, "3.3.5 spellbook: temporary link field not persisted")
+check(legacySnap.equipment[1].tooltip ~= nil and legacySnap.equipment[1].tooltip:find("Rank", 1, true) == nil, "3.3.5 equipment: item tooltip captured independently")
 check(legacySnap.knownSpellIDs[48782] == "Holy Light" and legacySnap.knownSpellIDs[48819] == "Consecration", "3.3.5 spellbook: knownSpellIDs populated")
 
 -- Session 2+: WoW replaces global WoWStateDB with loaded SavedVariables AFTER file scope executes

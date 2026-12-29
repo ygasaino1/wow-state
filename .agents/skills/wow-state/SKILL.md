@@ -33,6 +33,9 @@ uvx wow-state
 uvx wow-state --only character,stats,equipment
 uvx wow-state --only inventory,bank,recipes
 
+# Add captured spell/item/gear tooltip text (opt-in; off by default to save tokens)
+uvx wow-state --only equipment,spellbook --tooltips
+
 # Target a specific character, pretty-print, or export all characters
 uvx wow-state --character "Lyra"
 uvx wow-state --indent 2

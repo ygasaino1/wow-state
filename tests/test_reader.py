@@ -257,6 +257,87 @@ def test_ai_snapshot_drops_noise() -> None:
     assert "otherCharacters" not in ai_no_others["snapshot"]
 
 
+def test_tooltips_are_opt_in(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from wow_state.reader import build_ai_snapshot
+
+    snap = {
+        "character": {"name": "Aria", "classFile": "MAGE"},
+        "equipment": [
+            {
+                "slot": 5, "slotName": "Chest", "name": "Robe", "itemID": 100, "itemLevel": 20,
+                "tooltip": "Robe\nItem Level 20\n+4 Intellect",
+            },
+        ],
+        "equippedBags": [{"bagID": 1, "name": "Bag", "itemID": 200, "tooltip": "Bag\n10 Slot Bag"}],
+        "inventory": [
+            {"bag": 0, "slot": 1, "itemID": 159, "name": "Water", "count": 3, "tooltip": "Water\nRestores mana"},
+            {"bag": 0, "slot": 2, "itemID": 159, "name": "Water", "count": 2},
+            {"bag": 0, "slot": 3, "itemID": 160, "name": "Bread", "count": 1},
+        ],
+        "bank": [{"bag": -1, "slot": 1, "itemID": 300, "name": "Bank Item", "count": 1, "tooltip": "Bank Item\nBank tooltip"}],
+        "spellbook": [
+            {"name": "Frostbolt", "subName": "Rank 1", "tab": "Frost", "id": 116, "tooltip": "Frostbolt\nRank 1"},
+            {"name": "Frostbolt", "subName": "Rank 2", "tab": "Frost", "id": 117, "tooltip": "Frostbolt\nRank 2\nDeals 30 Frost damage"},
+            {"name": "Attack", "tab": "General", "id": 6603},
+        ],
+    }
+    db = {"characters": {"Aria": snap}}
+    plain = build_ai_snapshot(db, "Aria", snap)
+    assert "tooltip" not in plain["equipment"][0]
+    assert "tooltip" not in plain["inventory"]["bags"][0]
+    assert all("tooltip" not in row for row in plain["inventory"]["items"])
+    assert "tooltip" not in plain["bank"]["items"][0]
+    assert plain["spellbook"]["Frost"] == ["Frostbolt (Rank 2)"]
+    assert all(isinstance(x, str) for x in plain["spellbook"]["General"])
+
+    rich = build_ai_snapshot(db, "Aria", snap, include_tooltips=True)
+    assert rich["equipment"][0]["tooltip"] == "Robe\nItem Level 20\n+4 Intellect"
+    assert rich["inventory"]["bags"][0]["tooltip"] == "Bag\n10 Slot Bag"
+    water = next(i for i in rich["inventory"]["items"] if i["itemID"] == 159)
+    assert water["tooltip"] == "Water\nRestores mana"
+    bread = next(i for i in rich["inventory"]["items"] if i["itemID"] == 160)
+    assert "tooltip" not in bread
+    assert rich["bank"]["items"][0]["tooltip"] == "Bank Item\nBank tooltip"
+    assert rich["spellbook"]["Frost"] == [
+        {"name": "Frostbolt (Rank 2)", "id": 117, "tooltip": "Frostbolt\nRank 2\nDeals 30 Frost damage"},
+    ]
+    assert rich["spellbook"]["General"] == [{"name": "Attack", "id": 6603}]
+
+    sv = tmp_path / "tips.lua"
+    sv.write_text(
+        'WoWStateDB = { lastKey = "Aria - Realm", characters = { ["Aria - Realm"] = {'
+        ' collectedAt = 100, character = { name = "Aria", level = 10 },'
+        ' equipment = { { slot = 5, slotName = "Chest", name = "Robe", itemID = 100,'
+        " tooltip = [[Robe\nItem Level 20]] } },"
+        ' spellbook = { { name = "Frostbolt", subName = "Rank 1", tab = "Frost", id = 116,'
+        " tooltip = [[Frostbolt\nRank 1]] } }"
+        " } } }",
+        encoding="utf-8",
+    )
+    assert main(["--only", "equipment,spellbook", str(sv)]) == 0
+    no_tips = json.loads(capsys.readouterr().out)
+    assert "tooltip" not in no_tips["equipment"][0]
+    assert no_tips["spellbook"]["Frost"] == ["Frostbolt (Rank 1)"]
+
+    assert main(["--tooltips", "--only", "equipment,spellbook", str(sv)]) == 0
+    tips = json.loads(capsys.readouterr().out)
+    assert tips["equipment"][0]["tooltip"] == "Robe\nItem Level 20"
+    assert tips["spellbook"]["Frost"] == [
+        {"name": "Frostbolt (Rank 1)", "id": 116, "tooltip": "Frostbolt\nRank 1"},
+    ]
+
+    for args in (
+        ["--summary", "--tooltips"],
+        ["--section", "equipment", "--tooltips"],
+        ["--raw", "--tooltips"],
+        ["--list", "--tooltips"],
+        ["--discover", "--tooltips"],
+    ):
+        with pytest.raises(SystemExit):
+            main(args + [str(sv)])
+        capsys.readouterr()
+
+
 def test_select_character_matching_and_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     db = {
         "lastKey": "Lyra - Azeroth",

@@ -31,15 +31,15 @@ Root SavedVariables global: `WoWStateDB`.
 - `location`: `zone`, `subZone`, `realZone`, `minimapZone`, `mapID`, `mapName`, `x`, `y` (0–100%), `continent` (open world) or `instance` (`{ name, type, difficultyID, difficultyName }` inside dungeons/raids/battlegrounds).
 - `stats`: `health`, `healthMax`, `powerType`, `powerToken`, `power`, `powerMax`, `secondaryPowers` (class-gated), `itemLevel` (`overall`, `equipped`, `pvp`), `attributes.{strength,agility,stamina,intellect,spirit}` (`base`, `effective`, `posBuff`, `negBuff`), `armor`, `armorParts`, `resistances.{fire,nature,frost,shadow,arcane}`, `defense`, `blockValue`, `critChance`, `spellCrit`, `spellCritBySchool.{holy,fire,nature,frost,shadow,arcane}`, `spellPenetration`, `hitModifier`, `spellHitModifier`, `haste`, `spellHaste`, `meleeHaste`, `mastery`, `masteryBonus`, `versatility` (`damageDone`, `damageTaken`, `rating`), `leech`, `avoidance`, `speed`, `combatRatings` (non-zero ratings only), `manaRegenBase`, `manaRegenCasting`, `spellBonusDamage.{holy..arcane}`, `spellBonusHealing`, `dodge`, `parry`, `block`, `attackPower`, `attackPowerParts`, `rangedAttackPower`, `rangedAttackPowerParts`, `rangedCrit`, `rangedHaste`, `rangedDamage`, `meleeDamage`, `expertise`, `armorPenetration`, `movementSpeed`.
 - `skills`: List of `{ name, rank, maxRank, modifier, skillLine, isWeaponSkill, source }`.
-- `spellbook`, `spellbookLines`, `knownSpellIDs`: Known spells (`{ name, subName, tab, id, type, passive }`) and `id -> name` map.
+- `spellbook`, `spellbookLines`, `knownSpellIDs`: Known spells (`{ name, subName, tab, id, type, passive, tooltip }`) and `id -> name` map. `tooltip` is the color-stripped, newline-separated `GameTooltip` text captured when available.
 - `talents`: `{ tabs, specialization, configID, loadoutName, loadoutString, heroSpecID, nodes, unspentPoints }` (Classic talent tabs, Retail specialization, and Retail `C_Traits` active loadout + purchased nodes).
 - `actionBars`: List of `{ slot, type, name, id, subType, text }` for slots 1–180.
-- `equipment`: List of `{ slot, slotName, name, quality, link, itemID, itemLevel, durability, durabilityMax }` for slots 0–19.
-- `inventory`: List of `{ bag, slot, name, quality, link, itemID, count }` for carried bags 0–5.
+- `equipment`: List of `{ slot, slotName, name, quality, link, itemID, itemLevel, durability, durabilityMax, tooltip }` for slots 0–19.
+- `inventory`: List of `{ bag, slot, name, quality, link, itemID, count, tooltip }` for carried bags 0–5.
 - `bank`, `bankCaptured`, `bankCapturedAt`: List of `{ bag, slot, name, quality, link, itemID, count }` for character bank bags (`-1`, `6..11`, plus Retail `CharacterBankTab_*`), preserved across collects when the bank is closed.
 - `reagentBank`, `reagentBankCaptured`, `reagentBankCapturedAt`: Retail Reagent Bank items (`Enum.BagIndex.Reagentbank` / `-3`), preserved across collects when the bank is closed.
 - `warbandBank`, `warbandBankCaptured`, `warbandBankCapturedAt`: Retail Warband Bank items (`Enum.BagIndex.AccountBankTab_*`), preserved across collects when the bank is closed.
-- `equippedBags`, `equippedBagsBySlot`, `equippedBagCount`: Equipped carried bags 1–5 (`{ bagID, invSlot, name, link, itemID, mapSource }`) and inventory slot mappings.
+- `equippedBags`, `equippedBagsBySlot`, `equippedBagCount`: Equipped carried bags 1–5 (`{ bagID, invSlot, name, link, itemID, mapSource, tooltip }`) and inventory slot mappings.
 - `questLog`: List of `{ title, id, level, complete (boolean), failed, frequency, isBounty }`.
 - `questsCompleted`, `questsCompletedCount`, `questsCompletedTruncated`, `questsCompletedSource`: Sorted completed quest IDs (capped at 4000).
 - `reputations`: List of `{ name, standing, standingName, value, min, max, factionID, isHeader }`.
@@ -61,3 +61,4 @@ Running `wow-state` with no flags (or with `--only section1,section2`) outputs a
 - Aggregated `inventory.items` / `bank.items` (`itemID`, `name`, `count`)
 - Highest-rank-collapsed `spellbook` grouped by tab, resolved `actionBars[*].name` (with carried-item and `knownSpellIDs` fallbacks), non-empty `macros`, non-header `reputations` with `standing` name and within-tier `bar`/`barMax`, learned `recipes` list (with per-profession `capturedAt`)
 - Excludes `diag`, `diagSummary`, `apiProbe`, `debug`, empty `endgame` stubs, and raw `questsCompleted` ID lists (keeping `quests.completedCount`).
+- **`--tooltips` (opt-in):** adds the captured raw-entry `tooltip` string to `equipment[*]`, `inventory.bags[*]`, `inventory.items[*]` / `bank.items[*]` / `reagentBank.items[*]` / `warbandBank.items[*]` rows, and changes `spellbook[*]` entries from `"Name (Rank N)"` strings to `{ name, id, tooltip }` objects. Without the flag no tooltip text is emitted, keeping the default digest token-efficient. `--tooltips` only applies to the default JSON output (not `--summary`, `--section`, `--raw`, `--list`, or `--discover`).

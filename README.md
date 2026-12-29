@@ -80,6 +80,9 @@ uvx wow-state
 uvx wow-state --only character,stats,equipment
 uvx wow-state --only inventory,bank,recipes
 
+# Include captured spell/item/gear tooltip text (opt-in; off by default to save tokens)
+uvx wow-state --only equipment,spellbook --tooltips
+
 # Install globally once (optional)
 pip install wow-state
 # or: uv tool install wow-state / pipx install wow-state
@@ -109,6 +112,7 @@ All sections run inside isolated `xpcall` handlers with multi-flavor fallbacks a
 - **`inventory`, `bank`, `reagentBank`, `warbandBank`:** Raw slot-by-slot stacks in SavedVariables; automatically aggregated by item into `{ itemID, name, count }` + totals in the AI JSON digest, with `bankCapturedAt` freshness timestamps.
 - **`skills` & `recipes`:** Professions, weapon skills, defense, and languages (`rank`, `maxRank`, `modifier`), plus per-character learned recipes per profession (`learnedCount`, `totalAvailable`, `capturedAt`, `recipes`).
 - **`talents`, `spellbook`, `actionBars`, `macros`:** Classic talent tabs + spent talents, Retail specialization, loadout name/import string, hero talent spec ID & purchased trait nodes; highest-rank-collapsed spellbook by tab; action bar slots `1–180` (with item/spell name resolution); and account/character macros (`name`, `body`).
+- **Tooltip text (captured on every collect, opt-in in the CLI):** Locally scanned `GameTooltip` text for spellbook spells, equipped gear, carried/bank items, and equipped bags is stored on each raw entry as a newline-separated `tooltip` string (color/hyperlink codes stripped). It is **not** emitted in the AI digest unless you pass `--tooltips` (which turns spellbook entries into `{ name, id, tooltip }` objects and adds `tooltip` to equipment/inventory/bank rows and equipped bags), keeping default context usage small.
 - **`quests`, `reputations`, `currencies`, `buffs`, `debuffs`:** Active quest log (`title`, `id`, `level`, `complete`, `failed`), completed quest count & IDs (`questsCompleted`, up to `4000`), faction reputations (`standing` name, within-tier `bar`/`barMax`), currencies (`name`, `quantity`, `maxQuantity`), and active buffs/debuffs (stack count, remaining duration).
 - **`collections`, `pvp`, `endgame`, `pet`:** Owned mount count & mount names, achievement points; lifetime/session/yesterday HKs, PvP rank, honor level, rated brackets (`2v2`, `3v3`, `RBG`, `Solo Shuffle`, `Battleground Blitz`); instance lockouts, world bosses, Mythic+ score/keystone/weekly runs, Great Vault progress; and active pet/companion stats (`name`, `family`, `level`, `health`, `power`, `xp`, `happiness`, `loyalty`, `attackPower`, `armor`).
 
@@ -134,6 +138,7 @@ All sections run inside isolated `xpcall` handlers with multi-flavor fallbacks a
 # Print a compact AI-ready JSON digest for the latest character (default; --only names are case-insensitive)
 wow-state
 wow-state --only character,stats,equipment
+wow-state --only equipment,spellbook --tooltips   # add captured tooltip text
 wow-state --character "Lyra" --indent 2
 wow-state --all
 

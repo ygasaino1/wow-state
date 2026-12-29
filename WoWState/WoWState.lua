@@ -239,6 +239,105 @@ local function itemNameByID(itemID)
   return nil
 end
 
+-- --------------------------------------------------------------------------- --
+-- Tooltip capture (spells, equipped gear, bag/bank items)
+-- --------------------------------------------------------------------------- --
+-- Captured on every collect into the snapshot; the CLI only emits it to the AI
+-- digest when --tooltips is passed, because context tokens are not free.
+local tooltipCache = {}
+local scanTip = nil
+local scanTipName = nil
+local scanTipTried = false
+
+local function cleanTooltipText(text)
+  if type(text) ~= "string" then return nil end
+  text = string.gsub(text, "|c%x%x%x%x%x%x%x%x", "")
+  text = string.gsub(text, "|r", "")
+  text = string.gsub(text, "|T.-|t", "")
+  text = string.gsub(text, "|H.-|h", "")
+  text = string.gsub(text, "|h", "")
+  text = string.match(text, "^%s*(.-)%s*$")
+  if text == "" then return nil end
+  return text
+end
+
+local function getScanTip()
+  if scanTip then return scanTip end
+  if scanTipTried then return nil end
+  scanTipTried = true
+  if type(CreateFrame) ~= "function" then return nil end
+  for _, name in ipairs({ "WoWStateScanTip", "WoWStateScanTip2" }) do
+    local ok, frame = pcall(CreateFrame, "GameTooltip", name, nil, "GameTooltipTemplate")
+    if ok and type(frame) == "table" then
+      scanTip = frame
+      local frameName = type(frame.GetName) == "function" and safe(frame.GetName, frame) or nil
+      scanTipName = (type(frameName) == "string" and frameName ~= "") and frameName or name
+      if type(frame.SetOwner) == "function" then
+        pcall(frame.SetOwner, frame, UIParent, "ANCHOR_NONE")
+      end
+      return scanTip
+    end
+  end
+  return nil
+end
+
+local function readScanTip()
+  local lines = {}
+  local frame = scanTip
+  if not frame or not scanTipName then return lines end
+  local n = numOr(safe(frame.NumLines, frame)) or 0
+  for i = 1, n do
+    local left = _G[scanTipName .. "TextLeft" .. i]
+    local right = _G[scanTipName .. "TextRight" .. i]
+    local lt = left and cleanTooltipText(safe(left.GetText, left)) or nil
+    local rt = right and cleanTooltipText(safe(right.GetText, right)) or nil
+    if lt or rt then
+      local line = lt or ""
+      if rt then line = (line ~= "" and (line .. "  " .. rt)) or rt end
+      lines[#lines + 1] = line
+    end
+  end
+  return lines
+end
+
+local function scanTooltipLink(link)
+  if type(link) ~= "string" or link == "" then return nil end
+  local cached = tooltipCache[link]
+  if cached ~= nil then
+    if cached == false then return nil end
+    return cached
+  end
+  local frame = getScanTip()
+  if not frame then
+    tooltipCache[link] = false
+    return nil
+  end
+  local ok, lines = pcall(function()
+    if type(frame.ClearLines) == "function" then pcall(frame.ClearLines, frame) end
+    pcall(frame.SetHyperlink, frame, link)
+    return readScanTip()
+  end)
+  pcall(frame.Hide, frame)
+  local text = nil
+  if ok and type(lines) == "table" and #lines > 0 then
+    text = table.concat(lines, "\n")
+  end
+  tooltipCache[link] = text or false
+  return text
+end
+
+local function spellLinkFor(id, link)
+  if type(link) == "string" and link ~= "" then return link end
+  if not id then return nil end
+  -- Global GetSpellLink on 3.3.5 expects a spellbook slot index, not a spell ID,
+  -- so never call it with an ID; use the retail C_Spell namespace or raw link.
+  if type(C_Spell) == "table" and type(C_Spell.GetSpellLink) == "function" then
+    local l = nonEmptyString(safe(C_Spell.GetSpellLink, id))
+    if l then return l end
+  end
+  return "spell:" .. tostring(id)
+end
+
 local function countEntries(v)
   if type(v) ~= "table" then return 0 end
   local n = 0
@@ -871,11 +970,21 @@ end
 local function collectSpellbook(t)
   local spells = {}
   local seen = {}
+  local tooltipCount = 0
   local function add(sp)
     if not sp or type(sp.name) ~= "string" or sp.name == "" then return end
     local key = sp.id or (sp.name .. "|" .. tostring(sp.subName))
     if seen[key] then return end
     seen[key] = true
+    local link = sp.link
+    sp.link = nil
+    if link or sp.id then
+      local tip = scanTooltipLink(spellLinkFor(sp.id, link))
+      if tip then
+        sp.tooltip = tip
+        tooltipCount = tooltipCount + 1
+      end
+    end
     spells[#spells + 1] = sp
   end
   if type(GetNumSpellTabs) == "function" then
@@ -920,9 +1029,9 @@ local function collectSpellbook(t)
               local name, sub = safe(GetSpellName, slot, bookType)
               name, sub = readable(name), readable(sub)
               if type(name) == "string" and name ~= "" then
-                local id
+                local id, link
                 if type(GetSpellLink) == "function" then
-                  local link = safe(GetSpellLink, slot, bookType)
+                  link = safe(GetSpellLink, slot, bookType)
                   if type(link) == "string" then
                     local m = string.match(link, "spell:(%d+)")
                     id = m and numOr(tonumber(m)) or nil
@@ -934,6 +1043,7 @@ local function collectSpellbook(t)
                   subName = sub,
                   tab = tabName,
                   id = id,
+                  link = link,
                 })
               end
             end
@@ -994,6 +1104,7 @@ local function collectSpellbook(t)
   else
     note("C_SpellBook", "MISSING")
   end
+  if tooltipCount > 0 then note("tooltips", tooltipCount) end
   t.spellbook = spells
   local known = {}
   for _, sp in ipairs(spells) do if sp.id then known[sp.id] = sp.name end end
@@ -1128,12 +1239,15 @@ end
 
 local function collectEquipment(t)
   local eq = {}
+  local tipCount = 0
   probe("GetInventoryItemLink(16)", GetInventoryItemLink, "player", 16)
   probe("GetInventoryItemLink(1)", GetInventoryItemLink, "player", 1)
   for slot = 0, 19 do
     local link = readable(safe(GetInventoryItemLink, "player", slot))
     if type(link) == "string" then
       local cur, max = safe(GetInventoryItemDurability, slot)
+      local tip = scanTooltipLink(link)
+      if tip then tipCount = tipCount + 1 end
       eq[#eq + 1] = {
         slot = slot,
         slotName = SLOT_NAMES[slot],
@@ -1144,16 +1258,19 @@ local function collectEquipment(t)
         itemLevel = itemLevelFromLink(link),
         durability = numOr(cur),
         durabilityMax = numOr(max),
+        tooltip = tip,
       }
     end
   end
+  if tipCount > 0 then note("tooltips", tipCount) end
   t.equipment = eq
 end
 
 local function scanContainer(bagID, out)
   local numSlots = containerNumSlots(bagID)
+  local tipCount = 0
   if CUR then CUR["bag" .. bagID] = short(numSlots) end
-  if type(numSlots) ~= "number" or numSlots == 0 then return end
+  if type(numSlots) ~= "number" or numSlots == 0 then return tipCount end
   for slot = 1, numSlots do
     local link, count
     if type(C_Container) == "table" and (C_Container.GetContainerItemLink or C_Container.GetContainerItemInfo) then
@@ -1169,6 +1286,8 @@ local function scanContainer(bagID, out)
       count = numOr(cnt)
     end
     if type(link) == "string" then
+      local tip = scanTooltipLink(link)
+      if tip then tipCount = tipCount + 1 end
       out[#out + 1] = {
         bag = bagID,
         slot = slot,
@@ -1177,9 +1296,11 @@ local function scanContainer(bagID, out)
         link = link,
         itemID = itemIdFromLink(link),
         count = count or 1,
+        tooltip = tip,
       }
     end
   end
+  return tipCount
 end
 
 local function bagInventorySlot(bagID)
@@ -1196,7 +1317,8 @@ end
 
 local function collectBags(t)
   local items = {}
-  for _, bagID in ipairs({ 0, 1, 2, 3, 4, 5 }) do scanContainer(bagID, items) end
+  local bagTipCount = 0
+  for _, bagID in ipairs({ 0, 1, 2, 3, 4, 5 }) do bagTipCount = bagTipCount + scanContainer(bagID, items) end
   t.inventory = items
 
   if bankOpen then
@@ -1214,7 +1336,7 @@ local function collectBags(t)
     for _, bagID in ipairs(bankBagIDs) do
       if not seenBankBags[bagID] then
         seenBankBags[bagID] = true
-        scanContainer(bagID, bankItems)
+        bagTipCount = bagTipCount + scanContainer(bagID, bankItems)
       end
     end
     t.bank = bankItems
@@ -1225,7 +1347,7 @@ local function collectBags(t)
     local rSlots = containerNumSlots(reagentID)
     if rSlots and rSlots > 0 then
       local rItems = {}
-      scanContainer(reagentID, rItems)
+      bagTipCount = bagTipCount + scanContainer(reagentID, rItems)
       t.reagentBank = rItems
       t.reagentBankCaptured = true
       t.reagentBankCapturedAt = time()
@@ -1247,7 +1369,7 @@ local function collectBags(t)
     end
     if #warbandIDs > 0 then
       local wItems = {}
-      for _, bagID in ipairs(warbandIDs) do scanContainer(bagID, wItems) end
+      for _, bagID in ipairs(warbandIDs) do bagTipCount = bagTipCount + scanContainer(bagID, wItems) end
       t.warbandBank = wItems
       t.warbandBankCaptured = true
       t.warbandBankCapturedAt = time()
@@ -1267,6 +1389,8 @@ local function collectBags(t)
     local link = inv and readable(safe(GetInventoryItemLink, "player", inv)) or nil
     if type(link) == "string" then
       found = found + 1
+      local tip = scanTooltipLink(link)
+      if tip then bagTipCount = bagTipCount + 1 end
       local entry = {
         bagID = bagID,
         invSlot = inv,
@@ -1274,6 +1398,7 @@ local function collectBags(t)
         link = link,
         itemID = itemIdFromLink(link),
         mapSource = source,
+        tooltip = tip,
       }
       bags[#bags + 1] = entry
       bySlot[inv] = link
@@ -1285,6 +1410,7 @@ local function collectBags(t)
   t.equippedBags = bags
   t.equippedBagsBySlot = bySlot
   t.equippedBagCount = found
+  if bagTipCount > 0 then note("tooltips", bagTipCount) end
   note("equipped", found)
 end
 
@@ -2182,6 +2308,7 @@ local function CollectImpl(reason, opts)
 
   local diag = {}
   local okSections, badSections = 0, {}
+  for k in pairs(tooltipCache) do tooltipCache[k] = nil end
   for _, e in ipairs(SECTIONS) do
     local d = {}
     CUR = d

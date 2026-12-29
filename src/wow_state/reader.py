@@ -164,10 +164,22 @@ def select_character(db: dict[str, Any], character: str | None = None) -> tuple[
     )
 
 
-def _group_items(items: Any) -> tuple[list[dict[str, Any]], int]:
+def _tooltip_text(value: Any) -> str | None:
+    """Normalize a captured tooltip value (newline-separated text) for the digest."""
+    if isinstance(value, str):
+        text = value.strip()
+        return text or None
+    if isinstance(value, list):
+        lines = [str(v).strip() for v in value if isinstance(v, str) and v.strip()]
+        return "\n".join(lines) or None
+    return None
+
+
+def _group_items(items: Any, *, include_tooltips: bool = False) -> tuple[list[dict[str, Any]], int]:
     """Aggregate item stacks by itemID into name-sorted {itemID, name, count} rows."""
     counts: dict[Any, int] = {}
     names: dict[Any, str] = {}
+    tooltips: dict[Any, str] = {}
     stacks = 0
     for item in _entries(items):
         if not isinstance(item, dict):
@@ -177,16 +189,25 @@ def _group_items(items: Any) -> tuple[list[dict[str, Any]], int]:
         counts[iid] = counts.get(iid, 0) + int(_num(item.get("count"), 1))
         if not names.get(iid) and isinstance(item.get("name"), str):
             names[iid] = item["name"]
+        if include_tooltips and not tooltips.get(iid):
+            tip = _tooltip_text(item.get("tooltip"))
+            if tip:
+                tooltips[iid] = tip
     rows = [
-        _compact_dict({"itemID": iid, "name": names.get(iid) or "Unknown", "count": n})
+        _compact_dict({
+            "itemID": iid,
+            "name": names.get(iid) or "Unknown",
+            "count": n,
+            "tooltip": tooltips.get(iid) if include_tooltips else None,
+        })
         for iid, n in counts.items()
     ]
     rows.sort(key=lambda r: (str(r["name"]).lower(), str(r.get("itemID", ""))))
     return rows, stacks
 
 
-def _items_block(items: Any) -> dict[str, Any]:
-    rows, _ = _group_items(items)
+def _items_block(items: Any, *, include_tooltips: bool = False) -> dict[str, Any]:
+    rows, _ = _group_items(items, include_tooltips=include_tooltips)
     return {
         "totalItems": sum(r["count"] for r in rows),
         "distinctItems": len(rows),
@@ -220,7 +241,7 @@ def _playtime_for_char(db: dict[str, Any], key: str, snap: dict[str, Any]) -> di
     return {}
 
 
-def _collapse_spellbook(spells: Any) -> dict[str, list[str]]:
+def _collapse_spellbook(spells: Any, *, include_tooltips: bool = False) -> dict[str, list[Any]]:
     by_tab: dict[str, list[dict[str, Any]]] = {}
     for sp in _entries(spells):
         if not isinstance(sp, dict):
@@ -231,8 +252,35 @@ def _collapse_spellbook(spells: Any) -> dict[str, list[str]]:
         tab = sp.get("tab") if isinstance(sp.get("tab"), str) and sp.get("tab") else "General"
         by_tab.setdefault(tab, []).append(sp)
 
-    out: dict[str, list[str]] = {}
+    out: dict[str, list[Any]] = {}
     for tab, items in by_tab.items():
+        if include_tooltips:
+            best: dict[tuple[str, str], tuple[int, dict[str, Any]]] = {}
+            order: list[tuple[str, str]] = []
+            for sp in items:
+                name = sp["name"]
+                sub = sp.get("subName") if isinstance(sp.get("subName"), str) else ""
+                m = _RANK_RE.match(sub.strip())
+                group = (name, "") if m else (name, sub)
+                rank = int(m.group(1)) if m else 0
+                prev = best.get(group)
+                if prev is None:
+                    order.append(group)
+                    best[group] = (rank, sp)
+                elif rank > prev[0]:
+                    best[group] = (rank, sp)
+            entries: list[dict[str, Any]] = []
+            for group in order:
+                sp = best[group][1]
+                sub = sp.get("subName") if isinstance(sp.get("subName"), str) else ""
+                label = f"{sp['name']} ({sub})" if sub else sp["name"]
+                entries.append(_compact_dict({
+                    "name": label,
+                    "id": sp.get("id"),
+                    "tooltip": _tooltip_text(sp.get("tooltip")),
+                }))
+            out[tab] = entries
+            continue
         ranks: dict[str, int] = {}
         plain: set[str] = set()
         for sp in items:
@@ -390,6 +438,7 @@ def build_ai_snapshot(
     only: list[str] | None = None,
     *,
     include_other_chars: bool = True,
+    include_tooltips: bool = False,
 ) -> dict[str, Any]:
     """Build a compact, token-efficient, self-describing snapshot dict for AI consumption."""
     char = snap.get("character") if isinstance(snap.get("character"), dict) else {}
@@ -494,14 +543,23 @@ def build_ai_snapshot(
             "quality": item.get("quality"),
             "durability": item.get("durability"),
             "durabilityMax": item.get("durabilityMax"),
+            "tooltip": _tooltip_text(item.get("tooltip")) if include_tooltips else None,
         }))
 
     bags_out = [
-        _compact_dict({"bagID": bag.get("bagID"), "name": bag.get("name"), "itemID": bag.get("itemID")})
+        _compact_dict({
+            "bagID": bag.get("bagID"),
+            "name": bag.get("name"),
+            "itemID": bag.get("itemID"),
+            "tooltip": _tooltip_text(bag.get("tooltip")) if include_tooltips else None,
+        })
         for bag in _entries(snap.get("equippedBags"))
         if isinstance(bag, dict)
     ]
-    inv_out = _items_block(snap.get("inventory")) if snap.get("inventory") is not None else {}
+    inv_out = (
+        _items_block(snap.get("inventory"), include_tooltips=include_tooltips)
+        if snap.get("inventory") is not None else {}
+    )
     if bags_out:
         inv_out["bags"] = bags_out
 
@@ -633,7 +691,7 @@ def build_ai_snapshot(
 
     for bank_key in ("bank", "reagentBank", "warbandBank"):
         if snap.get(bank_key) is not None:
-            result[bank_key] = _items_block(snap.get(bank_key))
+            result[bank_key] = _items_block(snap.get(bank_key), include_tooltips=include_tooltips)
 
     if skills_out:
         result["skills"] = skills_out
@@ -642,7 +700,7 @@ def build_ai_snapshot(
         result["recipes"] = recipes_out
     if quests_out:
         result["quests"] = quests_out
-    spellbook_out = _collapse_spellbook(snap.get("spellbook"))
+    spellbook_out = _collapse_spellbook(snap.get("spellbook"), include_tooltips=include_tooltips)
     if spellbook_out:
         result["spellbook"] = spellbook_out
     if actions_out:
@@ -1077,6 +1135,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "Examples:\n"
         "  wow-state                                # compact AI JSON for latest character\n"
         "  wow-state --only character,stats,equipment\n"
+        "  wow-state --only equipment,spellbook --tooltips\n"
         "  wow-state --character Lyra --indent 2\n"
         "  wow-state --summary                      # human-readable digest\n"
         "  wow-state --list                         # list characters in SavedVariables\n"
@@ -1108,6 +1167,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "--only", default=None,
         help="comma-separated sections for the default JSON output, e.g. character,stats,equipment",
     )
+    ap.add_argument(
+        "--tooltips", action="store_true",
+        help="include captured spell/item/gear tooltip text in the JSON digest (off by default to save context tokens)",
+    )
     ap.add_argument("--character", default=None, help="character key ('Name - Realm') or name")
     ap.add_argument("--all", action="store_true", help="include every character (JSON and --summary)")
     ap.add_argument(
@@ -1128,6 +1191,8 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.only is not None and (args.summary or args.list or args.section or args.raw or args.discover):
         ap.error("--only applies only to the default JSON output")
+    if args.tooltips and (args.summary or args.list or args.section or args.raw or args.discover):
+        ap.error("--tooltips applies only to the default JSON output")
 
     try:
         if args.discover:
@@ -1188,11 +1253,17 @@ def main(argv: list[str] | None = None) -> int:
         indent = 0 if args.indent is None else args.indent
         if args.all:
             payload: Any = {
-                k: build_ai_snapshot(db, k, v, only=only_sections, include_other_chars=False)
+                k: build_ai_snapshot(
+                    db, k, v, only=only_sections, include_other_chars=False,
+                    include_tooltips=args.tooltips,
+                )
                 for k, v in chars
             }
         else:
-            payload = build_ai_snapshot(db, chars[0][0], chars[0][1], only=only_sections)
+            payload = build_ai_snapshot(
+                db, chars[0][0], chars[0][1], only=only_sections,
+                include_tooltips=args.tooltips,
+            )
         print(_dump_json(payload, indent, False))
         return 0
     except SVError as exc:
